@@ -32,13 +32,12 @@ jobs:
       - run: az bicep build --file infra/main.bicep --stdout > /dev/null && az bicep lint --file infra/main.bicep
 
   deploy:
-    name: Publish Container & Deploy
+    name: Publish & Deploy
     needs: verify
     if: github.event_name == 'push' && vars.AZURE_RESOURCE_GROUP != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -46,17 +45,10 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet workload install wasm-tools
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push container image
+      - name: Publish web app bundle
         run: |
-          dotnet publish src/HexChess.Server/HexChess.Server.csproj -c Release -r linux-x64 -t:PublishContainer \
-            -p:ContainerRegistry=ghcr.io \
-            -p:ContainerRepository="${{ github.repository_owner }}/hexchess" \
-            -p:ContainerImageTags="${{ github.sha }}"
+          dotnet publish src/HexChess.Server/HexChess.Server.csproj -c Release -r linux-x64 --self-contained false -o publish
+          (cd publish && zip -qr ../publish.zip .)
       - uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -65,7 +57,8 @@ jobs:
       - name: Deploy infrastructure
         id: deploy
         env:
-          HEXCHESS_IMAGE_TAG: ${{ github.sha }}
+          HEXCHESS_BUDGET_START: ${{ vars.HEXCHESS_BUDGET_START || '2026-12-01' }}
+          HEXCHESS_BUDGET_EMAILS: ${{ secrets.HEXCHESS_BUDGET_EMAILS }}
         run: |
           outputs=$(az deployment group create \
             --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
@@ -74,6 +67,14 @@ jobs:
             --parameters infra/main.bicepparam \
             --query properties.outputs --output json)
           echo "url=https://$(jq -r .appFqdn.value <<< "$outputs")" >> "$GITHUB_OUTPUT"
+          echo "webapp=$(jq -r .webAppName.value <<< "$outputs")" >> "$GITHUB_OUTPUT"
+      - name: Deploy web app package
+        run: |
+          az webapp deploy \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --name "${{ steps.deploy.outputs.webapp }}" \
+            --src-path publish.zip \
+            --type zip
       - name: Smoke check
         env:
           URL: ${{ steps.deploy.outputs.url }}

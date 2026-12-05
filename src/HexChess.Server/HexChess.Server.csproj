@@ -1,8 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <ContainerRepository>hexchess</ContainerRepository>
-    <ContainerFamily>noble-chiseled</ContainerFamily>
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
 

@@ -1,20 +1,14 @@
-// HexChess on Azure for Students (swedencentral: single Consumption ACA min=0/max=1 + Blob Storage CAS, ~$0.01/month).
+// HexChess on Azure for Students (norwayeast: App Service Linux F1 + Blob Storage CAS, ~$0.01/month).
 // Validate: az bicep build --file infra/main.bicep --stdout > $null && az bicep lint --file infra/main.bicep
 // Deploy:   az deployment group create -g rg-hexchess -f infra/main.bicep -p infra/main.bicepparam
 
 targetScope = 'resourceGroup'
 
-@description('Allowed Azure for Students region (e.g. swedencentral).')
+@description('Allowed Azure for Students region (e.g. norwayeast).')
 param location string = resourceGroup().location
 
 @description('Base prefix for resource names.')
 param namePrefix string = 'hexchess'
-
-@description('Container registry and owner (e.g. ghcr.io/temvarin).')
-param registry string = 'ghcr.io/temvarin'
-
-@description('Container image tag (typically git commit SHA).')
-param imageTag string = 'latest'
 
 @description('Monthly budget threshold in billing currency.')
 param budgetAmount int = 3
@@ -25,6 +19,7 @@ param budgetStartDate string = '2026-12-01'
 @description('Optional alert email addresses; budget resource is created when non-empty.')
 param budgetContactEmails array = []
 
+var suffix = take(uniqueString(resourceGroup().id), 6)
 var storageName = take('st${replace(namePrefix, '-', '')}${uniqueString(resourceGroup().id)}', 24)
 var blobEndpoint = 'https://${storageName}.blob.${az.environment().suffixes.storage}/'
 var blobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
@@ -134,7 +129,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 }
 
 // -----------------------------------------------------------------------------
-// 3. Managed Identity + Azure Container Apps (minReplicas: 0, maxReplicas: 1)
+// 3. Managed Identity + App Service Linux Free (F1, .NET 10)
 // -----------------------------------------------------------------------------
 
 resource appIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
@@ -152,82 +147,59 @@ resource roomsContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' =
   }
 }
 
-resource managedEnv 'Microsoft.App/managedEnvironments@2025-01-01' = {
-  name: 'cae-${namePrefix}'
+resource appPlan 'Microsoft.Web/serverfarms@2024-04-01' = {
+  name: 'asp-${namePrefix}'
   location: location
+  kind: 'linux'
+  sku: {
+    name: 'F1'
+    tier: 'Free'
+  }
   properties: {
-    appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: {
-        customerId: workspace.properties.customerId
-        sharedKey: workspace.listKeys().primarySharedKey
-      }
-    }
+    reserved: true
   }
 }
 
-resource containerApp 'Microsoft.App/containerApps@2025-01-01' = {
-  name: namePrefix
+resource webApp 'Microsoft.Web/sites@2024-04-01' = {
+  name: 'app-${namePrefix}-${suffix}'
   location: location
+  kind: 'app,linux'
   dependsOn: [roomsContributor]
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: { '${appIdentity.id}': {} }
   }
   properties: {
-    environmentId: managedEnv.id
-    configuration: {
-      activeRevisionsMode: 'Single'
-      ingress: {
-        external: true
-        targetPort: 8080
-        transport: 'http'
-        allowInsecure: false
-      }
-    }
-    template: {
-      containers: [
-        {
-          name: namePrefix
-          image: '${registry}/${namePrefix}:${imageTag}'
-          resources: {
-            cpu: json('0.25')
-            memory: '0.5Gi'
-          }
-          env: [
-            { name: 'HexChess__StorageUri', value: blobEndpoint }
-            { name: 'AZURE_CLIENT_ID', value: appIdentity.properties.clientId }
-            { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
-          ]
-          probes: [
-            {
-              type: 'Liveness'
-              httpGet: { path: '/healthz', port: 8080 }
-              periodSeconds: 30
-            }
-            {
-              type: 'Startup'
-              httpGet: { path: '/healthz', port: 8080 }
-              periodSeconds: 2
-              timeoutSeconds: 3
-              failureThreshold: 30
-            }
-          ]
-        }
+    serverFarmId: appPlan.id
+    httpsOnly: true
+    publicNetworkAccess: 'Enabled'
+    siteConfig: {
+      linuxFxVersion: 'DOTNETCORE|10.0'
+      appCommandLine: 'dotnet HexChess.Server.dll'
+      minTlsVersion: '1.2'
+      ftpsState: 'Disabled'
+      http20Enabled: true
+      appSettings: [
+        { name: 'HexChess__StorageUri', value: blobEndpoint }
+        { name: 'AZURE_CLIENT_ID', value: appIdentity.properties.clientId }
+        { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
       ]
-      scale: {
-        minReplicas: 0
-        maxReplicas: 1
-        rules: [
-          {
-            name: 'http'
-            http: { metadata: { concurrentRequests: '25' } }
-          }
-        ]
-      }
     }
   }
 }
 
-output appFqdn string = containerApp.properties.configuration.ingress.fqdn
+resource noFtpPassword 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: webApp
+  name: 'ftp'
+  properties: { allow: false }
+}
+
+resource noScmPassword 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: webApp
+  name: 'scm'
+  properties: { allow: false }
+}
+
+output appFqdn string = webApp.properties.defaultHostName
+output webAppName string = webApp.name
 output storageAccountName string = storage.name
