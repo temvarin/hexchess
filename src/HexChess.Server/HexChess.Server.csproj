@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <ContainerRepository>hexchess</ContainerRepository>
+    <ContainerFamily>noble-chiseled</ContainerFamily>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" />
+    <PackageReference Include="Azure.Monitor.OpenTelemetry.AspNetCore" />
+    <PackageReference Include="Azure.Storage.Blobs" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HexChess.App\HexChess.App.csproj" />
+    <ProjectReference Include="..\HexChess.Contracts\HexChess.Contracts.csproj" />
+    <ProjectReference Include="..\HexChess.Domain\HexChess.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HexChess.Server.Tests" />
+  </ItemGroup>
+
+</Project>

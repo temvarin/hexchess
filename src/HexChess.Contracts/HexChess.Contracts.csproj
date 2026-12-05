@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Shared wire DTOs and source-generated JSON serialization context for HexChess.</Description>
+  </PropertyGroup>
+
+</Project>
