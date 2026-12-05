@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Pure domain model and rules engine for Gliński's 91-cell Hexagonal Chess.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HexChess.Engine" />
+    <InternalsVisibleTo Include="HexChess.Domain.Tests" />
+  </ItemGroup>
+
+</Project>
