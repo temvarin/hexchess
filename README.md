@@ -1,11 +1,12 @@
 # HexChess
 
-*Gliński's 91-cell Hexagonal Chess — offline-capable Blazor WebAssembly PWA, in-browser AI, and real-time Azure Container Apps multiplayer.*
+*Gliński's 91-cell Hexagonal Chess — offline-capable Blazor WebAssembly PWA, in-browser AI, and real-time Azure App Service multiplayer.*
 
+[![Live App](https://img.shields.io/badge/Live-app--hexchess--mjcfeq.azurewebsites.net-2EA043)](https://app-hexchess-mjcfeq.azurewebsites.net)
 [![CI](https://github.com/temvarin/hexchess/actions/workflows/ci.yml/badge.svg)](https://github.com/temvarin/hexchess/actions/workflows/ci.yml)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)
 ![Blazor WASM](https://img.shields.io/badge/Blazor-WebAssembly%20PWA-512BD4)
-![Azure Container Apps](https://img.shields.io/badge/Azure-Container%20Apps-0078D4)
+![Azure App Service](https://img.shields.io/badge/Azure-App%20Service%20F1-0078D4)
 
 **HexChess** implements **Władysław Gliński's Hexagonal Chess** in one clean .NET 10 modular monolith:
 
@@ -38,35 +39,35 @@ xychart-beta
 
 ## System Architecture & Azure Topology
 
-One .NET 10 modular monolith deployed in `swedencentral` (~$0.01/month on Azure for Students):
+One .NET 10 modular monolith deployed live to **https://app-hexchess-mjcfeq.azurewebsites.net** in `norwayeast` (~$0.01/month on Azure for Students):
 
 ```mermaid
 flowchart LR
     Browser["Browser / PWA<br/>(HexChess.App — Blazor WASM)"]
-    subgraph ACA["Azure Container Apps (swedencentral · min=0, max=1)"]
+    subgraph AppSvc["Azure App Service Linux (norwayeast · F1 Free)"]
         Server["HexChess.Server<br/>ASP.NET Core 10 + SignalR GameHub"]
     end
     Blob[("Azure Blob Storage<br/>Standard_LRS · Managed Identity<br/>rooms/{code}.json · ETag CAS · 7d TTL")]
     Obs["Log Analytics + App Insights<br/>(0.1 GB/day cap)"]
 
     Browser -- "Local & AI: 100% in-browser<br/>(HexChess.Domain + HexChess.Engine)" --> Browser
-    Browser -- "Static PWA + SignalR WSS<br/>(expectedPly + clientMoveId)" --> Server
+    Browser -- "Static PWA + SignalR<br/>(expectedPly + clientMoveId)" --> Server
     Server -- "If-None-Match / If-Match ETag CAS" --> Blob
     Server -- "Telemetry" --> Obs
 ```
 
 ### Cold-Start, Disconnect & Recovery Flow
 
-Container RAM holds **zero durable truth** — only ephemeral SignalR presence. Every move persists to Blob Storage via HTTP ETag compare-and-set (`If-Match`) and carries `(ExpectedPly, ClientMoveId)` for idempotent retries:
+Server RAM holds **zero durable truth** — only ephemeral SignalR presence. Every move persists to Blob Storage via HTTP ETag compare-and-set (`If-Match`) and carries `(ExpectedPly, ClientMoveId)` for idempotent retries:
 
 ```mermaid
 sequenceDiagram
     actor White as Player A (White)
     actor Black as Player B (Black)
-    participant Hub as HexChess.Server (ACA min=0)
+    participant Hub as HexChess.Server (App Service F1)
     participant Blob as Azure Blob Storage (ETag CAS)
 
-    Note over White,Blob: Both players disconnect -> ACA scales to 0 replicas (RAM wiped, Blob preserved)
+    Note over White,Blob: Both players disconnect -> idle worker recycles (RAM wiped, Blob preserved)
     White->>Hub: Reopens /play/{code} with saved seatSecret
     Hub->>Blob: GET rooms/{code}.json + ETag
     Hub-->>White: RoomSnapshot (replayed history + Black offline)
@@ -135,7 +136,7 @@ tests/
   HexChess.App.Tests/      bUnit: HexBoard SVG, skin switching, EN/DE/RU catalogs, Play & Rules pages
   HexChess.Server.Tests/   SignalR integration, cold-start restart recovery, disconnect catch-up, CAS, NetArchTest
 infra/
-  main.bicep            Declarative Azure IaC (ACA Consumption min=0/max=1, Blob Storage 7d TTL, Log Analytics)
+  main.bicep            Declarative Azure IaC (App Service Linux F1, Blob Storage 7d TTL, Managed Identity, Log Analytics)
 ```
 
 ---
@@ -154,10 +155,10 @@ az bicep lint --file infra/main.bicep
 
 In `Development`, `HexChess.Server` persists online rooms locally in `.dev-data/rooms/` via `FileRoomStore` with zero Azure dependencies.
 
-## Azure Deployment (`swedencentral`, ~$0.01/month)
+## Azure Deployment (`norwayeast`, ~$0.01/month)
 
-`infra/main.bicep` provisions:
-- **Azure Container Apps (`minReplicas: 0`, `maxReplicas: 1`, `0.25 vCPU` / `0.5 GiB`):** hosts `HexChess.Server` + static PWA with `/healthz` startup/liveness probes.
+Live at **https://app-hexchess-mjcfeq.azurewebsites.net** (`rg-hexchess`). `infra/main.bicep` provisions:
+- **Azure App Service Linux (`F1` Free, `DOTNETCORE|10.0`):** hosts `HexChess.Server` + static PWA over HTTPS-only (`ftpsState: Disabled`, FTP/SCM basic auth disabled).
 - **Storage Account (`Standard_LRS`, `allowSharedKeyAccess: false`):** `rooms` container accessed via User-Assigned Managed Identity (`Storage Blob Data Contributor`), with a 7-day lifecycle rule cleaning up abandoned rooms.
 - **Log Analytics + Application Insights:** capped at `0.1 GB/day` inside the free tier, plus a `$3` budget alarm.
 
