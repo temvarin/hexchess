@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Client-side WebAssembly Negamax/Alpha-Beta AI engine for Gliński's Hexagonal Chess.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HexChess.Domain\HexChess.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HexChess.Domain.Tests" />
+  </ItemGroup>
+
+</Project>
