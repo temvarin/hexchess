@@ -1,0 +1,16 @@
+# APIs that src/ must not call directly (checked at compile time via RS0030, ADR-0005).
+# Only composition roots register TimeProvider.System / Random.Shared with an explicit pragma.
+
+P:System.DateTime.Now;Inject TimeProvider so tests run deterministically (ADR-0005)
+P:System.DateTime.UtcNow;Inject TimeProvider so tests run deterministically (ADR-0005)
+P:System.DateTime.Today;Inject TimeProvider so tests run deterministically (ADR-0005)
+P:System.DateTimeOffset.Now;Inject TimeProvider so tests run deterministically (ADR-0005)
+P:System.DateTimeOffset.UtcNow;Inject TimeProvider so tests run deterministically (ADR-0005)
+P:System.TimeProvider.System;Inject TimeProvider; only composition roots register TimeProvider.System (ADR-0005)
+P:System.Random.Shared;Inject Random so search/room randomness is deterministic in tests (ADR-0005)
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan);Pass the injected TimeProvider so tests do not wait (ADR-0005)
+M:System.Threading.Tasks.Task.Delay(System.Int32);Pass the injected TimeProvider so tests do not wait (ADR-0005)
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.Threading.CancellationToken);Pass the injected TimeProvider so tests do not wait (ADR-0005)
+M:System.Threading.Tasks.Task.Delay(System.Int32,System.Threading.CancellationToken);Pass the injected TimeProvider so tests do not wait (ADR-0005)
+T:System.Threading.Timer;Use Task.Delay or CreateTimer on injected TimeProvider (ADR-0005)
+T:System.Timers.Timer;Use Task.Delay or CreateTimer on injected TimeProvider (ADR-0005)

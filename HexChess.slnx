@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HexChess.Domain/HexChess.Domain.csproj" />
+    <Project Path="src/HexChess.Engine/HexChess.Engine.csproj" />
+    <Project Path="src/HexChess.Contracts/HexChess.Contracts.csproj" />
+    <Project Path="src/HexChess.App/HexChess.App.csproj" />
+    <Project Path="src/HexChess.Server/HexChess.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HexChess.Domain.Tests/HexChess.Domain.Tests.csproj" />
+    <Project Path="tests/HexChess.App.Tests/HexChess.App.Tests.csproj" />
+    <Project Path="tests/HexChess.Server.Tests/HexChess.Server.Tests.csproj" />
+  </Folder>
+</Solution>
