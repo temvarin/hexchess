@@ -79,6 +79,18 @@
                            height="42"
                            class="hex-piece-img" />
                 }
+
+                <polygon points="@HexLayout.PolygonPoints(x, y, HexLayout.HexRadius - 2.6)"
+                         class="hex-focus-ring" />
+            </g>
+        }
+
+        @if (SelectedHex is Hex selected)
+        {
+            (double sx, double sy) = HexLayout.ToPixel(selected, Flipped);
+            <g class="hex-overlay-layer" aria-hidden="true">
+                <polygon points="@HexLayout.PolygonPoints(sx, sy, HexLayout.HexRadius - 1.1)"
+                         class="hex-selection-ring" />
             </g>
         }
     </svg>

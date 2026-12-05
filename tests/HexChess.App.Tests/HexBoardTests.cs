@@ -52,6 +52,12 @@ public sealed class HexBoardTests : BunitContext
             .Add(x => x.OnHexSelected, h => clicked = h));
 
         Assert.Equal(2, cut.FindAll("circle").Count);
+        Assert.Equal(91, cut.FindAll("polygon.hex-focus-ring").Count);
+        Assert.Single(cut.FindAll("g.hex-overlay-layer polygon.hex-selection-ring"));
+
+        int lastCellEnd = cut.Markup.LastIndexOf("class=\"hex-cell", StringComparison.Ordinal);
+        int overlayStart = cut.Markup.IndexOf("class=\"hex-overlay-layer\"", StringComparison.Ordinal);
+        Assert.True(overlayStart > lastCellEnd);
 
         cut.Find("[data-hex='f5']").Click();
         Assert.Equal(Hex.Parse("f5"), clicked);
