@@ -1,0 +1,15 @@
+{
+  "name": "HexChess — Gliński's Hexagonal Chess",
+  "short_name": "HexChess",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F6F2EA",
+  "theme_color": "#B85A2B",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

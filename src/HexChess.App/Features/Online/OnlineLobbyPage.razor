@@ -1,0 +1,132 @@
+@page "/online"
+@inject OnlineGameClient Client
+@inject LocalizationService L10n
+@inject NavigationManager Nav
+@implements IDisposable
+
+<PageTitle>@L10n.Text.AppName — @L10n.Text.NavOnline</PageTitle>
+
+<div class="online-lobby-grid">
+    <div class="theme-card panel-card lobby-card">
+        <div>
+            <h1 class="page-heading">@L10n.Text.OnlineTitle</h1>
+            <p class="page-sub">@L10n.Text.OnlineSubtitle</p>
+        </div>
+
+        @if (Client.IsWakingServer)
+        {
+            <div class="status-banner warn">@L10n.Text.WakingServerBanner</div>
+        }
+
+        <div class="field-group">
+            <label class="field-label">@L10n.Text.PlayAs</label>
+            <div class="segmented-3">
+                <button type="button"
+                        class="@(_preference == SeatPreference.White ? "btn-accent" : "btn-muted")"
+                        @onclick="() => _preference = SeatPreference.White">
+                    @L10n.Text.White
+                </button>
+                <button type="button"
+                        class="@(_preference == SeatPreference.Random ? "btn-accent" : "btn-muted")"
+                        @onclick="() => _preference = SeatPreference.Random">
+                    @L10n.Text.RandomSide
+                </button>
+                <button type="button"
+                        class="@(_preference == SeatPreference.Black ? "btn-accent" : "btn-muted")"
+                        @onclick="() => _preference = SeatPreference.Black">
+                    @L10n.Text.Black
+                </button>
+            </div>
+        </div>
+
+        <button type="button"
+                class="btn-accent btn-full"
+                disabled="@_busy"
+                @onclick="CreateGameAsync">
+            @L10n.Text.CreatePrivateGame
+        </button>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="status-banner warn">@_error</div>
+        }
+    </div>
+
+    <div class="theme-card panel-card lobby-card">
+        <div class="field-group">
+            <label class="field-label" for="join-code-input">@L10n.Text.JoinByCodeLabel</label>
+            <div class="join-row">
+                <input id="join-code-input"
+                       class="text-input"
+                       placeholder="HEX7K4"
+                       maxlength="10"
+                       @bind="_joinCode"
+                       @bind:event="oninput" />
+                <button type="button"
+                        class="btn-accent"
+                        disabled="@string.IsNullOrWhiteSpace(_joinCode)"
+                        @onclick="JoinByCode">
+                    @L10n.Text.JoinButton
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private SeatPreference _preference = SeatPreference.White;
+    private string _joinCode = string.Empty;
+    private bool _busy;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        Client.Changed += OnClientChanged;
+        L10n.Changed += OnClientChanged;
+        // Silently wake a scaled-to-zero container while the player picks their side.
+        _ = Client.WarmUpServerAsync();
+    }
+
+    private void OnClientChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task CreateGameAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            string? code = await Client.CreateRoomAsync(_preference);
+            if (!string.IsNullOrEmpty(code))
+            {
+                Nav.NavigateTo($"play/{code}");
+            }
+            else
+            {
+                _error = Client.LastError ?? L10n.Text.ReconnectingBanner;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void JoinByCode()
+    {
+        string normalized = string.Concat(_joinCode.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+        if (!string.IsNullOrEmpty(normalized))
+        {
+            Nav.NavigateTo($"play/{normalized}");
+        }
+    }
+
+    public void Dispose()
+    {
+        Client.Changed -= OnClientChanged;
+        L10n.Changed -= OnClientChanged;
+    }
+}

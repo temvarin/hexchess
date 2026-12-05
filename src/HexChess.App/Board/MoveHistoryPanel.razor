@@ -1,0 +1,111 @@
+@using HexChess.Domain
+@using HexChess.App.Appearance
+@using HexChess.App.Localization
+
+<div class="theme-card panel-card">
+    <div class="panel-header">
+        <span class="panel-eyebrow">@Text.MovesHeading</span>
+        <span class="mono-meta">@State.Ply</span>
+    </div>
+
+    @if (State.Result.IsGameOver || !string.IsNullOrEmpty(TerminalStatusOverride))
+    {
+        <div class="result-banner" data-testid="result-banner">
+            <strong>@FormatResultHeadline()</strong>
+            @if (EffectiveStatus == nameof(GameStatus.Stalemate))
+            {
+                <p class="result-note">@Text.StalemateGlinskiNote</p>
+            }
+        </div>
+    }
+    else if (State.Result.Status == GameStatus.Check)
+    {
+        <div class="check-banner">@Text.CheckLabel</div>
+    }
+
+    @if (State.History.IsEmpty)
+    {
+        <p class="empty-hint">@Text.NoMovesYet</p>
+    }
+    else
+    {
+        <div class="move-list" role="list">
+            @for (int i = 0; i < State.History.Length; i += 2)
+            {
+                int moveNumber = (i / 2) + 1;
+                MoveRecord whiteMove = State.History[i];
+                MoveRecord? blackMove = i + 1 < State.History.Length ? State.History[i + 1] : null;
+                bool isLastRow = i + 2 >= State.History.Length;
+
+                <div class="move-row @(isLastRow ? "active" : string.Empty)" role="listitem">
+                    <span class="move-num">@($"{moveNumber}.")</span>
+                    <span class="move-cell">
+                        @if (whiteMove.MovedPiece.Kind != PieceKind.Pawn)
+                        {
+                            <img src="@PieceSkinCatalog.GetAssetPath(Skin, whiteMove.MovedPiece)" alt="" width="15" height="15" />
+                        }
+                        <span>@BoardSelectionHelper.StripPieceLetterForFigurine(whiteMove)</span>
+                    </span>
+                    <span class="move-cell">
+                        @if (blackMove is not null)
+                        {
+                            @if (blackMove.MovedPiece.Kind != PieceKind.Pawn)
+                            {
+                                <img src="@PieceSkinCatalog.GetAssetPath(Skin, blackMove.MovedPiece)" alt="" width="15" height="15" />
+                            }
+                            <span>@BoardSelectionHelper.StripPieceLetterForFigurine(blackMove)</span>
+                        }
+                    </span>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>Current game state.</summary>
+    [Parameter, EditorRequired]
+    public GameState State { get; set; } = GameState.CreateInitial();
+
+    /// <summary>Active piece skin for figurine icons.</summary>
+    [Parameter]
+    public PieceSkin Skin { get; set; }
+
+    /// <summary>Localized text catalog.</summary>
+    [Parameter, EditorRequired]
+    public UiText Text { get; set; } = UiText.En;
+
+    /// <summary>Optional server terminal status (<c>Resigned</c> or <c>AgreedDraw</c>).</summary>
+    [Parameter]
+    public string? TerminalStatusOverride { get; set; }
+
+    /// <summary>Optional winner color name when <see cref="TerminalStatusOverride"/> is set.</summary>
+    [Parameter]
+    public string? TerminalWinnerOverride { get; set; }
+
+    private string EffectiveStatus => TerminalStatusOverride ?? State.Result.Status.ToString();
+
+    private string FormatResultHeadline()
+    {
+        if (TerminalStatusOverride == nameof(GameStatus.Resigned))
+        {
+            string winColor = TerminalWinnerOverride == nameof(PieceColor.White) ? Text.White : Text.Black;
+            return $"{Text.ResignedLabel} · {winColor} {Text.WinsSuffix}";
+        }
+
+        if (TerminalStatusOverride == nameof(GameStatus.AgreedDraw))
+        {
+            return $"{Text.AgreedDrawLabel} (½–½)";
+        }
+
+        return State.Result.Status switch
+        {
+            GameStatus.Checkmate => $"{Text.CheckmateTitle} · {Text.ColorName(State.Result.Winner!.Value)} {Text.WinsSuffix} ({State.Result.ScoreLabel})",
+            GameStatus.Stalemate => $"{Text.StalemateTitle} · {Text.ColorName(State.Result.Winner!.Value)} ({State.Result.ScoreLabel})",
+            GameStatus.DrawByRepetition => $"{Text.DrawRepetition} (½–½)",
+            GameStatus.DrawByFiftyMoveRule => $"{Text.DrawFiftyMove} (½–½)",
+            GameStatus.DrawByInsufficientMaterial => $"{Text.DrawInsufficient} (½–½)",
+            _ => string.Empty
+        };
+    }
+}

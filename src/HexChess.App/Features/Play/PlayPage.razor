@@ -1,0 +1,344 @@
+@page "/"
+@inject LocalGameSession Session
+@inject AppearanceService Appearance
+@inject LocalizationService L10n
+@inject NavigationManager Nav
+@implements IDisposable
+
+<PageTitle>@L10n.Text.AppName — @L10n.Text.NavPlay</PageTitle>
+
+<div class="play-layout">
+    <!-- Left Column: Player Strips + 91-Hex SVG Board -->
+    <div class="board-column">
+        @RenderPlayerStrip(topColor)
+
+        <HexBoard GetPiece="GetPiece"
+                  SelectedHex="_selectedHex"
+                  LastMoveFrom="_lastFrom"
+                  LastMoveTo="_lastTo"
+                  CheckedKingHex="_checkedKingHex"
+                  LegalEmptyTargets="_emptyTargets"
+                  LegalCaptureTargets="_captureTargets"
+                  Flipped="_flipped"
+                  ShowCoordinates="_showCoords"
+                  Interactive="Session.CanHumanMove"
+                  Skin="Appearance.Skin"
+                  Text="L10n.Text"
+                  OnHexSelected="HandleHexSelectedAsync"
+                  OnDragMove="HandleDragMoveAsync"
+                  OnClearSelection="ClearSelection" />
+
+        @RenderPlayerStrip(bottomColor)
+    </div>
+
+    <!-- Right Column: Controls, Move History & Rule Tip -->
+    <aside class="side-column">
+        <div class="theme-card panel-card">
+            <div class="panel-header">
+                <span class="panel-eyebrow">@L10n.Text.GameMode</span>
+            </div>
+            <div class="segmented-3">
+                <button type="button"
+                        class="@(Session.Mode == LocalPlayMode.VsAi ? "btn-accent" : "btn-muted")"
+                        @onclick="() => StartModeAsync(LocalPlayMode.VsAi)">
+                    @L10n.Text.ModeAi
+                </button>
+                <button type="button"
+                        class="@(Session.Mode == LocalPlayMode.PassAndPlay ? "btn-accent" : "btn-muted")"
+                        @onclick="() => StartModeAsync(LocalPlayMode.PassAndPlay)">
+                    @L10n.Text.ModePassAndPlay
+                </button>
+                <button type="button"
+                        class="btn-muted"
+                        @onclick='() => Nav.NavigateTo("online")'>
+                    @L10n.Text.ModeOnline
+                </button>
+            </div>
+
+            @if (Session.Mode == LocalPlayMode.VsAi)
+            {
+                <div class="setting-row">
+                    <span class="setting-label">@L10n.Text.Strength</span>
+                    <div class="chip-group">
+                        @foreach (AiDifficulty diff in Enum.GetValues<AiDifficulty>())
+                        {
+                            <button type="button"
+                                    class="chip @(Session.Difficulty == diff ? "active" : string.Empty)"
+                                    @onclick="() => ChangeDifficultyAsync(diff)">
+                                @DifficultyLabel(diff)
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <span class="setting-label">@L10n.Text.PlayAs</span>
+                    <div class="chip-group">
+                        <button type="button"
+                                class="chip @(Session.HumanColor == PieceColor.White ? "active" : string.Empty)"
+                                @onclick="() => ChangeHumanColorAsync(PieceColor.White)">
+                            @L10n.Text.White
+                        </button>
+                        <button type="button"
+                                class="chip @(Session.HumanColor == PieceColor.Black ? "active" : string.Empty)"
+                                @onclick="() => ChangeHumanColorAsync(PieceColor.Black)">
+                            @L10n.Text.Black
+                        </button>
+                    </div>
+                </div>
+            }
+
+            <div class="action-row-4">
+                <button type="button" class="btn-muted" disabled="@(Session.State.Ply == 0 || Session.IsAiThinking)" @onclick="UndoAsync">
+                    @L10n.Text.Undo
+                </button>
+                <button type="button" class="btn-muted" @onclick="ToggleFlip">
+                    @L10n.Text.Flip
+                </button>
+                <button type="button" class="btn-muted" @onclick="() => _showCoords = !_showCoords">
+                    @L10n.Text.Coords
+                </button>
+                <button type="button" class="btn-muted" @onclick="ResetGameAsync">
+                    @L10n.Text.NewGame
+                </button>
+            </div>
+        </div>
+
+        <MoveHistoryPanel State="Session.State" Skin="Appearance.Skin" Text="L10n.Text" />
+
+        <div class="theme-card panel-card subtle-card">
+            <div class="tip-title">@L10n.Text.BoardTipTitle</div>
+            <p class="tip-body">@L10n.Text.BoardTipBody</p>
+        </div>
+    </aside>
+</div>
+
+<PromotionDialog Visible="_pendingPromoFrom.HasValue"
+                 Color="Session.State.SideToMove"
+                 Skin="Appearance.Skin"
+                 Text="L10n.Text"
+                 OnChosen="CompletePromotionAsync"
+                 OnCancelled="CancelPromotion" />
+
+@code {
+    private Hex? _selectedHex;
+    private Hex? _pendingPromoFrom;
+    private Hex? _pendingPromoTo;
+    private bool _flipped;
+    private bool _showCoords = true;
+
+    private Hex? _lastFrom;
+    private Hex? _lastTo;
+    private Hex? _checkedKingHex;
+    private HashSet<Hex> _emptyTargets = [];
+    private HashSet<Hex> _captureTargets = [];
+
+    private PieceColor topColor => _flipped ? PieceColor.White : PieceColor.Black;
+    private PieceColor bottomColor => _flipped ? PieceColor.Black : PieceColor.White;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += OnStateChanged;
+        Appearance.Changed += OnStateChanged;
+        L10n.Changed += OnStateChanged;
+        await Session.InitializeAsync();
+        _flipped = Session.Mode == LocalPlayMode.VsAi && Session.HumanColor == PieceColor.Black;
+        RefreshVisualState();
+    }
+
+    private Piece? GetPiece(Hex hex) => Session.State[hex];
+
+    private void OnStateChanged()
+    {
+        RefreshVisualState();
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void RefreshVisualState()
+    {
+        GameState state = Session.State;
+        if (!state.History.IsEmpty)
+        {
+            Move last = state.History[^1].Move;
+            _lastFrom = last.From;
+            _lastTo = last.To;
+        }
+        else
+        {
+            _lastFrom = null;
+            _lastTo = null;
+        }
+
+        _checkedKingHex = state.Result.Status is GameStatus.Check or GameStatus.Checkmate
+            ? state.FindKing(state.SideToMove)
+            : null;
+
+        (_emptyTargets, _captureTargets) = BoardSelectionHelper.ComputeHighlights(
+            state, _selectedHex, Session.CanHumanMove);
+    }
+
+    private async Task HandleHexSelectedAsync(Hex hex)
+    {
+        BoardSelectionHelper.InteractionOutcome outcome = BoardSelectionHelper.HandleClick(
+            Session.State, _selectedHex, hex, Session.CanHumanMove);
+
+        switch (outcome.Kind)
+        {
+            case BoardSelectionHelper.InteractionKind.Selected:
+                _selectedHex = outcome.SelectedHex;
+                RefreshVisualState();
+                break;
+            case BoardSelectionHelper.InteractionKind.Cleared:
+                _selectedHex = null;
+                RefreshVisualState();
+                break;
+            case BoardSelectionHelper.InteractionKind.MoveReady:
+                _selectedHex = null;
+                await Session.ApplyHumanMoveAsync(outcome.Move!.Value);
+                break;
+            case BoardSelectionHelper.InteractionKind.PromotionRequired:
+                _selectedHex = null;
+                _pendingPromoFrom = outcome.PromoFrom;
+                _pendingPromoTo = outcome.PromoTo;
+                RefreshVisualState();
+                break;
+        }
+    }
+
+    private async Task HandleDragMoveAsync((Hex From, Hex To) drag)
+    {
+        if (!Session.CanHumanMove)
+        {
+            return;
+        }
+
+        BoardSelectionHelper.InteractionOutcome outcome =
+            BoardSelectionHelper.ResolveMoveAttempt(Session.State, drag.From, drag.To);
+
+        if (outcome.Kind == BoardSelectionHelper.InteractionKind.MoveReady)
+        {
+            _selectedHex = null;
+            await Session.ApplyHumanMoveAsync(outcome.Move!.Value);
+        }
+        else if (outcome.Kind == BoardSelectionHelper.InteractionKind.PromotionRequired)
+        {
+            _selectedHex = null;
+            _pendingPromoFrom = outcome.PromoFrom;
+            _pendingPromoTo = outcome.PromoTo;
+            RefreshVisualState();
+        }
+    }
+
+    private async Task CompletePromotionAsync(PieceKind choice)
+    {
+        if (_pendingPromoFrom is Hex from && _pendingPromoTo is Hex to)
+        {
+            _pendingPromoFrom = null;
+            _pendingPromoTo = null;
+            await Session.ApplyHumanMoveAsync(new Move(from, to, choice));
+        }
+    }
+
+    private void CancelPromotion()
+    {
+        _pendingPromoFrom = null;
+        _pendingPromoTo = null;
+    }
+
+    private void ClearSelection()
+    {
+        _selectedHex = null;
+        RefreshVisualState();
+    }
+
+    private async Task StartModeAsync(LocalPlayMode mode)
+    {
+        _selectedHex = null;
+        PieceColor humanColor = mode == LocalPlayMode.PassAndPlay ? PieceColor.White : Session.HumanColor;
+        _flipped = mode == LocalPlayMode.VsAi && humanColor == PieceColor.Black;
+        await Session.StartNewGameAsync(mode, Session.Difficulty, humanColor);
+    }
+
+    private async Task ChangeDifficultyAsync(AiDifficulty difficulty)
+    {
+        _selectedHex = null;
+        await Session.StartNewGameAsync(LocalPlayMode.VsAi, difficulty, Session.HumanColor);
+    }
+
+    private async Task ChangeHumanColorAsync(PieceColor color)
+    {
+        _selectedHex = null;
+        _flipped = color == PieceColor.Black;
+        await Session.StartNewGameAsync(LocalPlayMode.VsAi, Session.Difficulty, color);
+    }
+
+    private async Task UndoAsync()
+    {
+        _selectedHex = null;
+        await Session.UndoAsync();
+    }
+
+    private async Task ResetGameAsync()
+    {
+        _selectedHex = null;
+        await Session.StartNewGameAsync(Session.Mode, Session.Difficulty, Session.HumanColor);
+    }
+
+    private void ToggleFlip() => _flipped = !_flipped;
+
+    private string DifficultyLabel(AiDifficulty diff) => diff switch
+    {
+        AiDifficulty.Casual => L10n.Text.DiffCasual,
+        AiDifficulty.Club => L10n.Text.DiffClub,
+        AiDifficulty.Tactical => L10n.Text.DiffTactical,
+        _ => L10n.Text.DiffClub
+    };
+
+    private RenderFragment RenderPlayerStrip(PieceColor color) => __builder =>
+    {
+        (List<Piece> byWhite, List<Piece> byBlack, int whiteAdvantage) =
+            BoardSelectionHelper.ComputeCapturedMaterial(Session.State);
+        List<Piece> captured = color == PieceColor.White ? byWhite : byBlack;
+        int advantage = color == PieceColor.White ? whiteAdvantage : -whiteAdvantage;
+        bool isTurn = !Session.State.Result.IsGameOver && Session.State.SideToMove == color;
+
+        string name = Session.Mode == LocalPlayMode.VsAi
+            ? (color == Session.HumanColor ? $"{L10n.Text.You} ({L10n.Text.ColorName(color)})" : $"{L10n.Text.Computer} · {DifficultyLabel(Session.Difficulty)}")
+            : $"{(color == PieceColor.White ? L10n.Text.PlayerOne : L10n.Text.PlayerTwo)} ({L10n.Text.ColorName(color)})";
+
+        <div class="player-strip">
+            <div class="player-id">
+                <img src="@PieceSkinCatalog.GetAssetPath(Appearance.Skin, new Piece(color, PieceKind.King))"
+                     alt="@L10n.Text.ColorName(color)"
+                     width="28"
+                     height="28" />
+                <div>
+                    <div class="player-name">@name</div>
+                    <div class="captured-row">
+                        @foreach (Piece cap in captured)
+                        {
+                            <img src="@PieceSkinCatalog.GetAssetPath(Appearance.Skin, cap)" alt="" width="15" height="15" />
+                        }
+                        @if (advantage > 0)
+                        {
+                            <span class="adv-badge">@($"+{advantage}")</span>
+                        }
+                    </div>
+                </div>
+            </div>
+            @if (isTurn)
+            {
+                <span class="turn-pill">
+                    @(Session.Mode == LocalPlayMode.VsAi && Session.IsAiThinking ? L10n.Text.Thinking : L10n.Text.YourTurn)
+                </span>
+            }
+        </div>
+    };
+
+    public void Dispose()
+    {
+        Session.Changed -= OnStateChanged;
+        Appearance.Changed -= OnStateChanged;
+        L10n.Changed -= OnStateChanged;
+    }
+}

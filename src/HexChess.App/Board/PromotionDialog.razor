@@ -1,0 +1,58 @@
+@using HexChess.Domain
+@using HexChess.App.Appearance
+@using HexChess.App.Localization
+
+@if (Visible)
+{
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="@Text.PromotePawnTitle">
+        <div class="theme-card modal-panel">
+            <h3 class="modal-title">@Text.PromotePawnTitle</h3>
+            <div class="promo-grid">
+                @foreach (PieceKind kind in Piece.PromotionChoices)
+                {
+                    Piece piece = new(Color, kind);
+                    <button type="button"
+                            class="promo-option"
+                            data-promo="@kind"
+                            aria-label="@Text.PieceName(kind)"
+                            @onclick="() => OnChosen.InvokeAsync(kind)">
+                        <img src="@PieceSkinCatalog.GetAssetPath(Skin, piece)"
+                             alt="@Text.PieceName(kind)"
+                             width="42"
+                             height="42" />
+                        <span>@Text.PieceName(kind)</span>
+                    </button>
+                }
+            </div>
+            <button type="button" class="btn-muted btn-full" @onclick="OnCancelled">
+                @Text.Decline
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Controls modal visibility.</summary>
+    [Parameter]
+    public bool Visible { get; set; }
+
+    /// <summary>Color of the promoting pawn.</summary>
+    [Parameter]
+    public PieceColor Color { get; set; }
+
+    /// <summary>Active piece skin.</summary>
+    [Parameter]
+    public PieceSkin Skin { get; set; }
+
+    /// <summary>Localized strings.</summary>
+    [Parameter, EditorRequired]
+    public UiText Text { get; set; } = UiText.En;
+
+    /// <summary>Invoked with the chosen promotion piece.</summary>
+    [Parameter]
+    public EventCallback<PieceKind> OnChosen { get; set; }
+
+    /// <summary>Invoked when the promotion dialog is dismissed.</summary>
+    [Parameter]
+    public EventCallback OnCancelled { get; set; }
+}

@@ -1,0 +1,358 @@
+@page "/play/{RoomCode}"
+@inject OnlineGameClient Client
+@inject AppearanceService Appearance
+@inject LocalizationService L10n
+@inject IBrowserInterop Browser
+@inject NavigationManager Nav
+@implements IDisposable
+
+<PageTitle>@L10n.Text.AppName — @RoomCode</PageTitle>
+
+@if (Client.NotFound)
+{
+    <div class="theme-card panel-card center-notice">
+        <p>@L10n.Text.RoomNotFound</p>
+        <button type="button" class="btn-accent" @onclick='() => Nav.NavigateTo("online")'>
+            @L10n.Text.CreatePrivateGame
+        </button>
+    </div>
+}
+else
+{
+    <div class="play-layout">
+        <div class="board-column">
+            @if (Client.IsWakingServer)
+            {
+                <div class="status-banner warn full-width-banner">@L10n.Text.WakingServerBanner</div>
+            }
+            else if (Client.IsReconnecting)
+            {
+                <div class="status-banner warn full-width-banner">@L10n.Text.ReconnectingBanner</div>
+            }
+            else if (OpponentDisconnected)
+            {
+                <div class="status-banner warn full-width-banner">@L10n.Text.FriendDisconnectedBanner</div>
+            }
+
+            @RenderSeatStrip(topColor)
+
+            <HexBoard GetPiece="GetPiece"
+                      SelectedHex="_selectedHex"
+                      LastMoveFrom="_lastFrom"
+                      LastMoveTo="_lastTo"
+                      CheckedKingHex="_checkedKingHex"
+                      LegalEmptyTargets="_emptyTargets"
+                      LegalCaptureTargets="_captureTargets"
+                      Flipped="_flipped"
+                      ShowCoordinates="_showCoords"
+                      Interactive="Client.CanPlayMove"
+                      Skin="Appearance.Skin"
+                      Text="L10n.Text"
+                      OnHexSelected="HandleHexSelectedAsync"
+                      OnDragMove="HandleDragMoveAsync"
+                      OnClearSelection="ClearSelection" />
+
+            @RenderSeatStrip(bottomColor)
+        </div>
+
+        <aside class="side-column">
+            @if (Client.Snapshot is RoomSnapshot snap)
+            {
+                @if (!snap.WhiteClaimed || !snap.BlackClaimed)
+                {
+                    <div class="theme-card panel-card">
+                        <div class="panel-header">
+                            <span class="panel-eyebrow">@L10n.Text.GameCodeLabel</span>
+                            <span class="status-pill ok">@L10n.Text.WaitingForFriend</span>
+                        </div>
+                        <div class="invite-box">
+                            <div class="invite-code">@snap.RoomCode</div>
+                            <p class="tip-body">@L10n.Text.ShareLinkHint</p>
+                            <button type="button" class="btn-accent btn-full" @onclick="CopyInviteAsync">
+                                @(_copied ? L10n.Text.LinkCopied : L10n.Text.CopyInviteLink)
+                            </button>
+                        </div>
+                    </div>
+                }
+
+                @if (Client.AssignedSeat == PlayerSeat.Spectator && snap.WhiteClaimed && snap.BlackClaimed)
+                {
+                    <div class="status-banner">@L10n.Text.SpectatorNotice</div>
+                }
+
+                @if (IsOpponentOfferingDraw(snap))
+                {
+                    <div class="theme-card panel-card">
+                        <p class="tip-body">@L10n.Text.DrawOfferedBanner</p>
+                        <div class="action-row-2">
+                            <button type="button" class="btn-accent" @onclick="() => Client.AcceptDrawAsync()">@L10n.Text.Accept</button>
+                            <button type="button" class="btn-muted" @onclick="() => Client.DeclineDrawAsync()">@L10n.Text.Decline</button>
+                        </div>
+                    </div>
+                }
+
+                <div class="theme-card panel-card">
+                    <div class="action-row-4">
+                        <button type="button" class="btn-muted" @onclick="() => _flipped = !_flipped">@L10n.Text.Flip</button>
+                        <button type="button" class="btn-muted" @onclick="() => _showCoords = !_showCoords">@L10n.Text.Coords</button>
+                        @if (Client.AssignedSeat != PlayerSeat.Spectator && !IsTerminal(snap))
+                        {
+                            <button type="button" class="btn-muted" @onclick="() => Client.OfferDrawAsync()">@L10n.Text.OfferDraw</button>
+                            <button type="button" class="btn-muted" @onclick="() => Client.ResignAsync()">@L10n.Text.Resign</button>
+                        }
+                    </div>
+
+                    @if (IsTerminal(snap) && Client.AssignedSeat != PlayerSeat.Spectator)
+                    {
+                        <div class="rematch-row">
+                            @if (!string.IsNullOrEmpty(snap.RematchRoomCode))
+                            {
+                                <button type="button" class="btn-accent btn-full" @onclick="() => OpenRematchAsync(snap.RematchRoomCode!)">
+                                    @L10n.Text.GoToRematch
+                                </button>
+                            }
+                            else
+                            {
+                                <button type="button" class="btn-accent btn-full" @onclick="RequestRematchAsync">
+                                    @L10n.Text.Rematch
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <MoveHistoryPanel State="Client.GameState"
+                                  Skin="Appearance.Skin"
+                                  Text="L10n.Text"
+                                  TerminalStatusOverride="TerminalStatusOverride(snap)"
+                                  TerminalWinnerOverride="snap.Winner" />
+            }
+        </aside>
+    </div>
+
+    <PromotionDialog Visible="_pendingPromoFrom.HasValue"
+                     Color="Client.GameState.SideToMove"
+                     Skin="Appearance.Skin"
+                     Text="L10n.Text"
+                     OnChosen="CompletePromotionAsync"
+                     OnCancelled="CancelPromotion" />
+}
+
+@code {
+    [Parameter]
+    public string RoomCode { get; set; } = string.Empty;
+
+    private Hex? _selectedHex;
+    private Hex? _pendingPromoFrom;
+    private Hex? _pendingPromoTo;
+    private bool _flipped;
+    private bool _showCoords = true;
+    private bool _copied;
+
+    private Hex? _lastFrom;
+    private Hex? _lastTo;
+    private Hex? _checkedKingHex;
+    private HashSet<Hex> _emptyTargets = [];
+    private HashSet<Hex> _captureTargets = [];
+
+    private PieceColor topColor => _flipped ? PieceColor.White : PieceColor.Black;
+    private PieceColor bottomColor => _flipped ? PieceColor.Black : PieceColor.White;
+
+    private bool OpponentDisconnected =>
+        Client.Snapshot is RoomSnapshot snap &&
+        !IsTerminal(snap) &&
+        ((Client.AssignedSeat == PlayerSeat.White && snap.BlackClaimed && !snap.BlackConnected) ||
+         (Client.AssignedSeat == PlayerSeat.Black && snap.WhiteClaimed && !snap.WhiteConnected));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        Client.Changed -= OnStateChanged;
+        Appearance.Changed -= OnStateChanged;
+        L10n.Changed -= OnStateChanged;
+
+        Client.Changed += OnStateChanged;
+        Appearance.Changed += OnStateChanged;
+        L10n.Changed += OnStateChanged;
+
+        await Client.JoinRoomAsync(RoomCode);
+        _flipped = Client.AssignedSeat == PlayerSeat.Black;
+        RefreshVisualState();
+    }
+
+    private Piece? GetPiece(Hex hex) => Client.GameState[hex];
+
+    private void OnStateChanged()
+    {
+        RefreshVisualState();
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void RefreshVisualState()
+    {
+        GameState state = Client.GameState;
+        if (!state.History.IsEmpty)
+        {
+            Move last = state.History[^1].Move;
+            _lastFrom = last.From;
+            _lastTo = last.To;
+        }
+        else
+        {
+            _lastFrom = null;
+            _lastTo = null;
+        }
+
+        _checkedKingHex = state.Result.Status is GameStatus.Check or GameStatus.Checkmate
+            ? state.FindKing(state.SideToMove)
+            : null;
+
+        (_emptyTargets, _captureTargets) = BoardSelectionHelper.ComputeHighlights(
+            state, _selectedHex, Client.CanPlayMove);
+    }
+
+    private async Task HandleHexSelectedAsync(Hex hex)
+    {
+        BoardSelectionHelper.InteractionOutcome outcome = BoardSelectionHelper.HandleClick(
+            Client.GameState, _selectedHex, hex, Client.CanPlayMove);
+
+        switch (outcome.Kind)
+        {
+            case BoardSelectionHelper.InteractionKind.Selected:
+                _selectedHex = outcome.SelectedHex;
+                RefreshVisualState();
+                break;
+            case BoardSelectionHelper.InteractionKind.Cleared:
+                _selectedHex = null;
+                RefreshVisualState();
+                break;
+            case BoardSelectionHelper.InteractionKind.MoveReady:
+                _selectedHex = null;
+                await Client.SubmitMoveAsync(outcome.Move!.Value);
+                break;
+            case BoardSelectionHelper.InteractionKind.PromotionRequired:
+                _selectedHex = null;
+                _pendingPromoFrom = outcome.PromoFrom;
+                _pendingPromoTo = outcome.PromoTo;
+                RefreshVisualState();
+                break;
+        }
+    }
+
+    private async Task HandleDragMoveAsync((Hex From, Hex To) drag)
+    {
+        if (!Client.CanPlayMove)
+        {
+            return;
+        }
+
+        BoardSelectionHelper.InteractionOutcome outcome =
+            BoardSelectionHelper.ResolveMoveAttempt(Client.GameState, drag.From, drag.To);
+
+        if (outcome.Kind == BoardSelectionHelper.InteractionKind.MoveReady)
+        {
+            _selectedHex = null;
+            await Client.SubmitMoveAsync(outcome.Move!.Value);
+        }
+        else if (outcome.Kind == BoardSelectionHelper.InteractionKind.PromotionRequired)
+        {
+            _selectedHex = null;
+            _pendingPromoFrom = outcome.PromoFrom;
+            _pendingPromoTo = outcome.PromoTo;
+            RefreshVisualState();
+        }
+    }
+
+    private async Task CompletePromotionAsync(PieceKind choice)
+    {
+        if (_pendingPromoFrom is Hex from && _pendingPromoTo is Hex to)
+        {
+            _pendingPromoFrom = null;
+            _pendingPromoTo = null;
+            await Client.SubmitMoveAsync(new Move(from, to, choice));
+        }
+    }
+
+    private void CancelPromotion()
+    {
+        _pendingPromoFrom = null;
+        _pendingPromoTo = null;
+    }
+
+    private void ClearSelection()
+    {
+        _selectedHex = null;
+        RefreshVisualState();
+    }
+
+    private async Task CopyInviteAsync()
+    {
+        _copied = await Browser.CopyToClipboardAsync(Nav.Uri);
+    }
+
+    private async Task RequestRematchAsync()
+    {
+        string? code = await Client.RequestRematchAsync();
+        if (!string.IsNullOrEmpty(code))
+        {
+            Nav.NavigateTo($"play/{code}");
+        }
+    }
+
+    private async Task OpenRematchAsync(string code)
+    {
+        await Client.CarrySeatToRematchAsync(code);
+        Nav.NavigateTo($"play/{code}");
+    }
+
+    private static bool IsTerminal(RoomSnapshot snap) =>
+        snap.Status is not nameof(GameStatus.InProgress) and not nameof(GameStatus.Check);
+
+    private static string? TerminalStatusOverride(RoomSnapshot snap) =>
+        snap.Status is nameof(GameStatus.Resigned) or nameof(GameStatus.AgreedDraw) ? snap.Status : null;
+
+    private bool IsOpponentOfferingDraw(RoomSnapshot snap) =>
+        Client.AssignedSeat != PlayerSeat.Spectator &&
+        !string.IsNullOrEmpty(snap.DrawOfferedBy) &&
+        !string.Equals(snap.DrawOfferedBy, Client.AssignedSeat.ToString(), StringComparison.Ordinal);
+
+    private RenderFragment RenderSeatStrip(PieceColor color) => __builder =>
+    {
+        RoomSnapshot? snap = Client.Snapshot;
+        bool isSelf = (Client.AssignedSeat == PlayerSeat.White && color == PieceColor.White) ||
+                      (Client.AssignedSeat == PlayerSeat.Black && color == PieceColor.Black);
+        bool connected = snap is not null && (color == PieceColor.White ? snap.WhiteConnected : snap.BlackConnected);
+        bool claimed = snap is not null && (color == PieceColor.White ? snap.WhiteClaimed : snap.BlackClaimed);
+        bool isTurn = snap is not null && !IsTerminal(snap) && Client.GameState.SideToMove == color;
+
+        string label = isSelf
+            ? $"{L10n.Text.You} ({L10n.Text.ColorName(color)})"
+            : $"{L10n.Text.ColorName(color)}";
+        string presence = !claimed
+            ? L10n.Text.WaitingForFriend
+            : (connected ? L10n.Text.ConnectedLabel : L10n.Text.OfflineLabel);
+
+        <div class="player-strip">
+            <div class="player-id">
+                <img src="@PieceSkinCatalog.GetAssetPath(Appearance.Skin, new Piece(color, PieceKind.King))"
+                     alt="@L10n.Text.ColorName(color)"
+                     width="28"
+                     height="28" />
+                <div>
+                    <div class="player-name">@label</div>
+                    <div class="presence-meta">@presence</div>
+                </div>
+            </div>
+            @if (isTurn)
+            {
+                <span class="turn-pill">@(isSelf ? L10n.Text.YourTurn : L10n.Text.OpponentTurn)</span>
+            }
+        </div>
+    };
+
+    public void Dispose()
+    {
+        Client.Changed -= OnStateChanged;
+        Appearance.Changed -= OnStateChanged;
+        L10n.Changed -= OnStateChanged;
+    }
+}

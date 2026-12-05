@@ -1,0 +1,15 @@
+<Router AppAssembly="@typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>HexChess</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <div class="theme-card panel-card center-notice">
+                <p>Page not found.</p>
+                <a href="" class="btn-accent">Back to Play</a>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>

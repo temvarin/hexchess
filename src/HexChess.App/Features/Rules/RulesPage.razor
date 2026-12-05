@@ -1,0 +1,154 @@
+@page "/rules"
+@inject AppearanceService Appearance
+@inject LocalizationService L10n
+@implements IDisposable
+
+<PageTitle>@L10n.Text.AppName — @L10n.Text.NavRules</PageTitle>
+
+<div class="play-layout">
+    <div class="board-column">
+        <HexBoard GetPiece="GetPiece"
+                  SelectedHex="_origin"
+                  LegalEmptyTargets="_emptyTargets"
+                  LegalCaptureTargets="_captureTargets"
+                  Interactive="false"
+                  ShowCoordinates="false"
+                  Skin="Appearance.Skin"
+                  Text="L10n.Text"
+                  AriaLabel="@L10n.Text.RulesTitle" />
+    </div>
+
+    <aside class="side-column">
+        <div class="theme-card panel-card">
+            <h1 class="page-heading">@L10n.Text.RulesTitle</h1>
+            <p class="page-sub">@L10n.Text.RulesSubtitle</p>
+
+            <div class="piece-picker-grid">
+                @foreach (PieceKind kind in SandboxPieces)
+                {
+                    Piece sample = new(PieceColor.White, kind);
+                    <button type="button"
+                            data-rule-piece="@kind"
+                            class="@(_selectedPiece == kind ? "btn-accent" : "btn-muted") piece-pick-btn"
+                            @onclick="() => SelectPiece(kind)">
+                        <img src="@PieceSkinCatalog.GetAssetPath(Appearance.Skin, sample)" alt="" width="18" height="18" />
+                        <span>@L10n.Text.PieceName(kind)</span>
+                    </button>
+                }
+            </div>
+        </div>
+
+        <div class="theme-card panel-card" data-testid="rule-description">
+            <h2 class="rule-title">@RuleTitle(_selectedPiece)</h2>
+            <p class="tip-body">@RuleBody(_selectedPiece)</p>
+        </div>
+
+        <div class="theme-card panel-card subtle-card">
+            <h2 class="tip-title">@L10n.Text.KeyRulesHeading</h2>
+            <ul class="rules-list">
+                <li>@L10n.Text.KeyRuleCastling</li>
+                <li>@L10n.Text.KeyRuleDoubleStep</li>
+                <li>@L10n.Text.KeyRuleStalemate</li>
+            </ul>
+        </div>
+    </aside>
+</div>
+
+@code {
+    private static readonly PieceKind[] SandboxPieces =
+    [
+        PieceKind.Pawn,
+        PieceKind.Rook,
+        PieceKind.Bishop,
+        PieceKind.Knight,
+        PieceKind.Queen,
+        PieceKind.King
+    ];
+
+    private PieceKind _selectedPiece = PieceKind.Pawn;
+    private System.Collections.Immutable.ImmutableArray<Piece?> _sandboxBoard = [];
+    private Hex _origin;
+    private HashSet<Hex> _emptyTargets = [];
+    private HashSet<Hex> _captureTargets = [];
+
+    protected override void OnInitialized()
+    {
+        Appearance.Changed += OnStateChanged;
+        L10n.Changed += OnStateChanged;
+        BuildSandbox();
+    }
+
+    private Piece? GetPiece(Hex hex) => _sandboxBoard[hex.Index];
+
+    private void OnStateChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void SelectPiece(PieceKind kind)
+    {
+        _selectedPiece = kind;
+        BuildSandbox();
+    }
+
+    private void BuildSandbox()
+    {
+        Piece?[] board = new Piece?[Hex.CellCount];
+        HashSet<Hex> empty = [];
+        HashSet<Hex> captures = [];
+
+        if (_selectedPiece == PieceKind.Pawn)
+        {
+            _origin = Hex.Parse("f5");
+            board[_origin.Index] = new Piece(PieceColor.White, PieceKind.Pawn);
+            board[Hex.Parse("e5").Index] = new Piece(PieceColor.Black, PieceKind.Pawn);
+            board[Hex.Parse("g5").Index] = new Piece(PieceColor.Black, PieceKind.Pawn);
+        }
+        else
+        {
+            _origin = Hex.Parse("f6");
+            board[_origin.Index] = new Piece(PieceColor.White, _selectedPiece);
+        }
+
+        _sandboxBoard = [.. board];
+        foreach (Move move in GameState.GetPreviewMoves(_sandboxBoard, _origin))
+        {
+            if (_sandboxBoard[move.To.Index].HasValue)
+            {
+                captures.Add(move.To);
+            }
+            else
+            {
+                empty.Add(move.To);
+            }
+        }
+
+        _emptyTargets = empty;
+        _captureTargets = captures;
+    }
+
+    private string RuleTitle(PieceKind kind) => kind switch
+    {
+        PieceKind.Pawn => L10n.Text.PawnRuleTitle,
+        PieceKind.Rook => L10n.Text.RookRuleTitle,
+        PieceKind.Bishop => L10n.Text.BishopRuleTitle,
+        PieceKind.Knight => L10n.Text.KnightRuleTitle,
+        PieceKind.Queen => L10n.Text.QueenRuleTitle,
+        PieceKind.King => L10n.Text.KingRuleTitle,
+        _ => L10n.Text.PawnRuleTitle
+    };
+
+    private string RuleBody(PieceKind kind) => kind switch
+    {
+        PieceKind.Pawn => L10n.Text.PawnRuleBody,
+        PieceKind.Rook => L10n.Text.RookRuleBody,
+        PieceKind.Bishop => L10n.Text.BishopRuleBody,
+        PieceKind.Knight => L10n.Text.KnightRuleBody,
+        PieceKind.Queen => L10n.Text.QueenRuleBody,
+        PieceKind.King => L10n.Text.KingRuleBody,
+        _ => L10n.Text.PawnRuleBody
+    };
+
+    public void Dispose()
+    {
+        Appearance.Changed -= OnStateChanged;
+        L10n.Changed -= OnStateChanged;
+    }
+}

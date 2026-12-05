@@ -1,0 +1,217 @@
+@using HexChess.Domain
+@using HexChess.App.Appearance
+@using HexChess.App.Localization
+
+<div class="board-bezel">
+    <svg viewBox="0 0 540 560"
+         class="hex-board-svg"
+         role="grid"
+         aria-label="@AriaLabel"
+         @onkeydown="HandleBoardKeyDown">
+        @foreach (Hex hex in Hex.All)
+        {
+            (double x, double y) = HexLayout.ToPixel(hex, Flipped);
+            Piece? occupant = GetPiece(hex);
+            bool isSelected = SelectedHex == hex;
+            bool isLastMove = LastMoveFrom == hex || LastMoveTo == hex;
+            bool isLegalDot = LegalEmptyTargets.Contains(hex);
+            bool isCaptureRing = LegalCaptureTargets.Contains(hex);
+            bool isCheckedKing = CheckedKingHex == hex;
+
+            <g class="hex-cell @(Interactive ? "interactive" : string.Empty)"
+               data-hex="@hex.ToNotation()"
+               tabindex="@(Interactive ? 0 : -1)"
+               role="gridcell"
+               aria-label="@BuildCellAriaLabel(hex, occupant)"
+               @onclick="() => HandleHexClick(hex)"
+               @onpointerdown="() => HandlePointerDown(hex)"
+               @onpointerup="() => HandlePointerUp(hex)"
+               @onkeydown="(e) => HandleCellKeyDown(e, hex)">
+
+                <polygon points="@HexLayout.PolygonPoints(x, y)"
+                         fill="@HexLayout.ShadeCssVar(hex.Shade)"
+                         stroke="var(--hex-stroke)"
+                         stroke-width="1.15" />
+
+                @if (isLastMove)
+                {
+                    <polygon points="@HexLayout.PolygonPoints(x, y, HexLayout.HexRadius - 1.8)"
+                             fill="var(--last-move)" />
+                }
+
+                @if (isSelected)
+                {
+                    <polygon points="@HexLayout.PolygonPoints(x, y, HexLayout.HexRadius - 1.8)"
+                             fill="var(--selected)" />
+                }
+
+                @if (isCheckedKing)
+                {
+                    <circle cx="@HexLayout.Inv(x)" cy="@HexLayout.Inv(y)" r="21"
+                            fill="var(--check-glow)" />
+                }
+
+                @if (isLegalDot)
+                {
+                    <circle cx="@HexLayout.Inv(x)" cy="@HexLayout.Inv(y)" r="7.2"
+                            fill="var(--legal-dot)" />
+                }
+
+                @if (isCaptureRing)
+                {
+                    <circle cx="@HexLayout.Inv(x)" cy="@HexLayout.Inv(y)" r="19"
+                            fill="none"
+                            stroke="var(--capture-ring)"
+                            stroke-width="3.6" />
+                }
+
+                @if (ShowCoordinates && HexLayout.ShouldShowEdgeLabel(hex, Flipped))
+                {
+                    @((MarkupString)$"<text x=\"{HexLayout.Inv(x)}\" y=\"{HexLayout.Inv(y + 22.3)}\" text-anchor=\"middle\" class=\"hex-coord-label\">{hex.ToNotation()}</text>")
+                }
+
+                @if (occupant is Piece piece)
+                {
+                    <image href="@PieceSkinCatalog.GetAssetPath(Skin, piece)"
+                           x="@HexLayout.Inv(x - 21)"
+                           y="@HexLayout.Inv(y - 22)"
+                           width="42"
+                           height="42"
+                           class="hex-piece-img" />
+                }
+            </g>
+        }
+    </svg>
+</div>
+
+@code {
+    private Hex? _dragOrigin;
+
+    /// <summary>Piece occupancy lookup across the 91 cells.</summary>
+    [Parameter, EditorRequired]
+    public Func<Hex, Piece?> GetPiece { get; set; } = static _ => null;
+
+    /// <summary>Currently selected origin hex.</summary>
+    [Parameter]
+    public Hex? SelectedHex { get; set; }
+
+    /// <summary>Last move origin hex for subtle board tinting.</summary>
+    [Parameter]
+    public Hex? LastMoveFrom { get; set; }
+
+    /// <summary>Last move destination hex for subtle board tinting.</summary>
+    [Parameter]
+    public Hex? LastMoveTo { get; set; }
+
+    /// <summary>King hex currently in check.</summary>
+    [Parameter]
+    public Hex? CheckedKingHex { get; set; }
+
+    /// <summary>Empty legal destination hexes to mark with dots.</summary>
+    [Parameter]
+    public IReadOnlySet<Hex> LegalEmptyTargets { get; set; } = new HashSet<Hex>();
+
+    /// <summary>Occupied legal capture destination hexes to mark with rings.</summary>
+    [Parameter]
+    public IReadOnlySet<Hex> LegalCaptureTargets { get; set; } = new HashSet<Hex>();
+
+    /// <summary>Whether board is flipped (Black at bottom).</summary>
+    [Parameter]
+    public bool Flipped { get; set; }
+
+    /// <summary>Whether edge coordinate labels are shown.</summary>
+    [Parameter]
+    public bool ShowCoordinates { get; set; } = true;
+
+    /// <summary>Whether pointer/keyboard moves are accepted.</summary>
+    [Parameter]
+    public bool Interactive { get; set; } = true;
+
+    /// <summary>Active SVG piece skin.</summary>
+    [Parameter]
+    public PieceSkin Skin { get; set; } = PieceSkin.Staunton;
+
+    /// <summary>Localized text catalog for accessible ARIA labels.</summary>
+    [Parameter, EditorRequired]
+    public UiText Text { get; set; } = UiText.En;
+
+    /// <summary>Accessible grid label.</summary>
+    [Parameter]
+    public string AriaLabel { get; set; } = "Gliński Hexagonal Chess Board";
+
+    /// <summary>Invoked when a hex cell is clicked or activated via keyboard.</summary>
+    [Parameter]
+    public EventCallback<Hex> OnHexSelected { get; set; }
+
+    /// <summary>Invoked when a pointer drag starts on one hex and ends on a different hex.</summary>
+    [Parameter]
+    public EventCallback<(Hex From, Hex To)> OnDragMove { get; set; }
+
+    /// <summary>Invoked when Escape is pressed on the board.</summary>
+    [Parameter]
+    public EventCallback OnClearSelection { get; set; }
+
+    private async Task HandleHexClick(Hex hex)
+    {
+        if (!Interactive)
+        {
+            return;
+        }
+
+        await OnHexSelected.InvokeAsync(hex);
+    }
+
+    private void HandlePointerDown(Hex hex)
+    {
+        if (Interactive && GetPiece(hex).HasValue)
+        {
+            _dragOrigin = hex;
+        }
+    }
+
+    private async Task HandlePointerUp(Hex hex)
+    {
+        if (!Interactive || _dragOrigin is not Hex from)
+        {
+            _dragOrigin = null;
+            return;
+        }
+
+        _dragOrigin = null;
+        if (from != hex)
+        {
+            await OnDragMove.InvokeAsync((from, hex));
+        }
+    }
+
+    private async Task HandleCellKeyDown(KeyboardEventArgs args, Hex hex)
+    {
+        if (!Interactive)
+        {
+            return;
+        }
+
+        if (args.Key is "Enter" or " ")
+        {
+            await OnHexSelected.InvokeAsync(hex);
+        }
+    }
+
+    private async Task HandleBoardKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await OnClearSelection.InvokeAsync();
+        }
+    }
+
+    private string BuildCellAriaLabel(Hex hex, Piece? occupant)
+    {
+        if (occupant is not Piece p)
+        {
+            return hex.ToNotation();
+        }
+
+        return $"{hex.ToNotation()} {Text.ColorName(p.Color)} {Text.PieceName(p.Kind)}";
+    }
+}
